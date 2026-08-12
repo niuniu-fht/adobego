@@ -183,11 +183,16 @@ func classify(status int, body string) error {
 		return &Error{Kind: KindRateLimit, Status: status, Message: "Too many requests. Please try again later."}
 	case strings.Contains(lower, "quota") || strings.Contains(lower, "credit"):
 		return &Error{Kind: KindQuota, Status: status, Message: "Adobe quota exhausted"}
-	case status == 451 || status >= 500:
+	case status == 408 || status == 451 || status >= 500 || isAdobeOverload(body):
 		return &Error{Kind: KindTemporary, Status: status, Message: fmt.Sprintf("Adobe temporary error: %d %s", status, body)}
 	default:
 		return &Error{Kind: KindTerminal, Status: status, Message: fmt.Sprintf("Adobe request failed: %d %s", status, body)}
 	}
+}
+
+func isAdobeOverload(body string) bool {
+	lower := strings.ToLower(body)
+	return strings.Contains(lower, "system under load") || strings.Contains(lower, "timeout_error") || strings.Contains(lower, "service unavailable")
 }
 
 func (c *Client) Upload(ctx context.Context, token, mime string, reader io.Reader, size int64) (string, error) {
@@ -241,6 +246,7 @@ func (c *Client) Submit(ctx context.Context, token string, opt GenerateOptions) 
 		attempts = 1
 	}
 	var resp *http.Response
+	var responseError error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, cfg.AdobeSubmitURL, bytes.NewReader(body))
 		if reqErr != nil {
@@ -251,7 +257,18 @@ func (c *Client) Submit(ctx context.Context, token string, opt GenerateOptions) 
 		req.Header.Set("x-arp-session-id", sessionID)
 		resp, err = c.do(req, true)
 		if err == nil {
-			break
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+			bodyText := readError(resp)
+			_ = resp.Body.Close()
+			responseError = classify(resp.StatusCode, bodyText)
+			if !isAdobeOverload(bodyText) && resp.StatusCode != http.StatusRequestTimeout {
+				return Submission{}, responseError
+			}
+			if attempt == attempts {
+				return Submission{}, responseError
+			}
 		}
 		if attempt < attempts {
 			c.sensitive.CloseIdleConnections()
@@ -262,9 +279,6 @@ func (c *Client) Submit(ctx context.Context, token string, opt GenerateOptions) 
 		return Submission{}, &Error{Kind: KindTemporary, Message: fmt.Sprintf("Adobe submit transport failed after %d attempt(s): %v", attempts, err)}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return Submission{}, classify(resp.StatusCode, readError(resp))
-	}
 	var data map[string]any
 	if err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data); err != nil {
 		return Submission{}, err

@@ -73,6 +73,44 @@ func TestSubmitRetriesTransportEOFWithSamePayload(t *testing.T) {
 	}
 }
 
+func TestSubmitRetriesAdobeSystemUnderLoad(t *testing.T) {
+	var attempts atomic.Int32
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusRequestTimeout)
+			_, _ = io.WriteString(w, `{"error_code":"timeout_error","message":"system under load"}`)
+			return
+		}
+		w.Header().Set("x-override-status-link", server.URL+"/status/job-2")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer server.Close()
+	cfg := appconfig.Default()
+	cfg.UseProxy = false
+	cfg.AdobeSubmitURL = server.URL + "/submit"
+	cfg.SubmitNetworkAttempts = 3
+	client, err := NewClient(func() appconfig.Config { return cfg }, metrics.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Submit(context.Background(), "token", GenerateOptions{Prompt: "draw", AspectRatio: "auto", Resolution: "auto", ModelID: "gpt-image", ModelVersion: "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() != 2 || result.JobID != "job-2" {
+		t.Fatalf("attempts=%d result=%+v", attempts.Load(), result)
+	}
+}
+
+func TestClassifyAdobeTimeoutAsTemporary(t *testing.T) {
+	err := classify(http.StatusRequestTimeout, `{"error_code":"timeout_error","message":"system under load"}`)
+	if KindOf(err) != KindTemporary {
+		t.Fatalf("kind=%s err=%v", KindOf(err), err)
+	}
+}
+
 func serverURL(r *http.Request) string {
 	return "http://" + r.Host
 }
