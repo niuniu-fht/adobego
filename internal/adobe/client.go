@@ -3,17 +3,22 @@ package adobe
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	appconfig "github.com/adobe2api/adobe2api-go/internal/config"
@@ -78,7 +83,28 @@ type Client struct {
 	sensitive *http.Client
 	standard  *http.Client
 	metrics   *metrics.Registry
-	nonce     atomic.Uint64
+	arpMu     sync.Mutex
+	arpPIDs   map[string]int
+}
+
+type adobeFingerprint struct {
+	major    int
+	platform string
+	os       string
+	secCHUA  string
+}
+
+var adobeFingerprints = []adobeFingerprint{
+	{major: 146, platform: `"Windows"`, os: "Windows NT 10.0; Win64; x64", secCHUA: `"Chromium";v="146", "Google Chrome";v="146", "Not?A_Brand";v="24"`},
+	{major: 146, platform: `"macOS"`, os: "Macintosh; Intel Mac OS X 10_15_7", secCHUA: `"Chromium";v="146", "Google Chrome";v="146", "Not?A_Brand";v="24"`},
+	{major: 145, platform: `"Windows"`, os: "Windows NT 10.0; Win64; x64", secCHUA: `"Chromium";v="145", "Google Chrome";v="145", "Not?A_Brand";v="24"`},
+	{major: 145, platform: `"macOS"`, os: "Macintosh; Intel Mac OS X 10_15_7", secCHUA: `"Chromium";v="145", "Google Chrome";v="145", "Not?A_Brand";v="24"`},
+	{major: 133, platform: `"Windows"`, os: "Windows NT 10.0; Win64; x64", secCHUA: `"Not(A:Brand";v="99", "Google Chrome";v="133", "Chromium";v="133"`},
+	{major: 131, platform: `"macOS"`, os: "Macintosh; Intel Mac OS X 10_15_7", secCHUA: `"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"`},
+}
+
+func (f adobeFingerprint) userAgent() string {
+	return fmt.Sprintf("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%d.0.0.0 Safari/537.36", f.os, f.major)
 }
 
 func NewClient(cfg func() appconfig.Config, registry *metrics.Registry) (*Client, error) {
@@ -118,7 +144,7 @@ func NewClient(cfg func() appconfig.Config, registry *metrics.Registry) (*Client
 		}
 		return conn, nil
 	}
-	return &Client{cfg: cfg, metrics: registry, sensitive: &http.Client{Transport: utlsTransport}, standard: &http.Client{Transport: standardTransport}}, nil
+	return &Client{cfg: cfg, metrics: registry, sensitive: &http.Client{Transport: utlsTransport}, standard: &http.Client{Transport: standardTransport}, arpPIDs: make(map[string]int)}, nil
 }
 
 func sensitiveTLSConfig(host string) *utls.Config {
@@ -155,6 +181,152 @@ func browserHeaders(req *http.Request, token, apiKey string) {
 	req.Header.Set("Referer", "https://new.express.adobe.com/")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+}
+
+func randomInt(min, max int) (int, error) {
+	if max < min {
+		return 0, fmt.Errorf("invalid random range %d..%d", min, max)
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(max-min+1)))
+	if err != nil {
+		return 0, err
+	}
+	return min + int(n.Int64()), nil
+}
+
+func randomHex(size int) (string, error) {
+	b := make([]byte, size)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func randomUUID() (string, error) {
+	var b [16]byte
+	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+func selectAdobeFingerprint() (adobeFingerprint, error) {
+	index, err := randomInt(0, len(adobeFingerprints)-1)
+	if err != nil {
+		return adobeFingerprint{}, err
+	}
+	return adobeFingerprints[index], nil
+}
+
+func submitNonce(token, prompt string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 || strings.TrimSpace(prompt) == "" {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(parts[1]))
+	if err != nil {
+		return ""
+	}
+	var claims map[string]any
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	userID := ""
+	for _, key := range []string{"user_id", "aa_id", "sub"} {
+		if value, ok := claims[key].(string); ok && strings.TrimSpace(value) != "" {
+			userID = strings.TrimSpace(value)
+			break
+		}
+	}
+	promptBytes := []byte(strings.TrimSpace(prompt))
+	if userID == "" || len(promptBytes) == 0 {
+		return ""
+	}
+	if len(promptBytes) > 256 {
+		promptBytes = promptBytes[:256]
+	}
+	input := append(append([]byte(userID), '-'), promptBytes...)
+	digest := sha256.Sum256(input)
+	return hex.EncodeToString(digest[:])
+}
+
+func (c *Client) remoteARPPID(token string) (int, error) {
+	key := strings.TrimSpace(token)
+	if key == "" {
+		key = "default"
+	}
+	c.arpMu.Lock()
+	defer c.arpMu.Unlock()
+	if pid, ok := c.arpPIDs[key]; ok {
+		return pid, nil
+	}
+	pid, err := randomInt(1000, 99999)
+	if err != nil {
+		return 0, err
+	}
+	c.arpPIDs[key] = pid
+	return pid, nil
+}
+
+func (c *Client) buildRemoteARPSessionID(token string) (string, error) {
+	arkPrefix, err := randomHex(9)
+	if err != nil {
+		return "", err
+	}
+	arkNumber, err := randomInt(1000000000, 9999999999)
+	if err != nil {
+		return "", err
+	}
+	rid, err := randomInt(1, 99)
+	if err != nil {
+		return "", err
+	}
+	ftrPrefix, err := randomHex(16)
+	if err != nil {
+		return "", err
+	}
+	pid, err := c.remoteARPPID(token)
+	if err != nil {
+		return "", err
+	}
+	sid, err := randomUUID()
+	if err != nil {
+		return "", err
+	}
+	ark := fmt.Sprintf("%s.%d|r=ap-southeast-1|meta=3|metabgclr=transparent|metaiconclr=%%23757575|guitextcolor=%%23000000|pk=BBCC314C-4937-4CCD-B0A3-FDF0F0F7603C|at=40|sup=1|rid=%d|ag=101|cdn_url=https%%3A%%2F%%2Farks-client.adobe.com%%2Fcdn%%2Ffc|surl=https%%3A%%2F%%2Farks-client.adobe.com|smurl=https%%3A%%2F%%2Farks-client.adobe.com%%2Fcdn%%2Ffc%%2Fassets%%2Fstyle-manager", arkPrefix[:17], arkNumber, rid)
+	ftr := fmt.Sprintf("%s_%d_%d_UDF43-m4_31ck__tt", ftrPrefix, time.Now().UnixMilli(), pid)
+	raw, err := json.Marshal(struct {
+		Ark string `json:"ark"`
+		Ftr string `json:"ftr"`
+		SID string `json:"sid"`
+	}{Ark: ark, Ftr: ftr, SID: sid})
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(raw), nil
+}
+
+func submitHeaders(req *http.Request, token, apiKey, prompt, sessionID string, fingerprint adobeFingerprint) {
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("x-api-key", apiKey)
+	req.Header.Set("x-arp-session-id", sessionID)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Origin", "https://new.express.adobe.com")
+	req.Header.Set("Referer", "https://new.express.adobe.com/")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	req.Header.Set("sec-ch-ua", fingerprint.secCHUA)
+	req.Header.Set("sec-ch-ua-mobile", "?0")
+	req.Header.Set("sec-ch-ua-platform", fingerprint.platform)
+	req.Header.Set("sec-fetch-site", "cross-site")
+	req.Header.Set("sec-fetch-mode", "cors")
+	req.Header.Set("sec-fetch-dest", "empty")
+	req.Header.Set("User-Agent", fingerprint.userAgent())
+	if nonce := submitNonce(token, prompt); nonce != "" {
+		req.Header.Set("x-nonce", nonce)
+	}
 }
 func (c *Client) do(req *http.Request, sensitive bool) (*http.Response, error) {
 	start := time.Now()
@@ -240,7 +412,14 @@ func (c *Client) Submit(ctx context.Context, token string, opt GenerateOptions) 
 	if err != nil {
 		return Submission{}, err
 	}
-	sessionID := fmt.Sprintf("ff_%x_%d", time.Now().UnixNano(), c.nonce.Add(1))
+	sessionID, err := c.buildRemoteARPSessionID(token)
+	if err != nil {
+		return Submission{}, fmt.Errorf("build Adobe submit session: %w", err)
+	}
+	fingerprint, err := selectAdobeFingerprint()
+	if err != nil {
+		return Submission{}, fmt.Errorf("select Adobe fingerprint: %w", err)
+	}
 	attempts := cfg.SubmitNetworkAttempts
 	if attempts < 1 {
 		attempts = 1
@@ -252,9 +431,7 @@ func (c *Client) Submit(ctx context.Context, token string, opt GenerateOptions) 
 		if reqErr != nil {
 			return Submission{}, reqErr
 		}
-		browserHeaders(req, token, cfg.AdobeAPIKey)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-arp-session-id", sessionID)
+		submitHeaders(req, token, cfg.AdobeAPIKey, opt.Prompt, sessionID, fingerprint)
 		resp, err = c.do(req, true)
 		if err == nil {
 			if resp.StatusCode == http.StatusOK {
