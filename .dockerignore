@@ -1,0 +1,8 @@
+.git
+.gitignore
+data/*
+config/config.json
+config/tokens.json
+config/refresh_profiles.json
+*.exe
+coverage.out

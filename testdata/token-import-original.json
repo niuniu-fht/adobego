@@ -1,0 +1,12 @@
+[
+  {
+    "id": "original-one",
+    "value": "fixture-token-original-one",
+    "status": "active"
+  },
+  {
+    "id": "original-two",
+    "access_token": "Bearer fixture-token-original-two",
+    "status": "disabled"
+  }
+]

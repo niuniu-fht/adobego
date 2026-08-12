@@ -1,0 +1,4 @@
+# comments and empty lines are ignored
+Bearer fixture-token-text-one
+access_token=fixture-token-text-two
+{"token":"fixture-token-jsonl-three"}

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "example-profile",
+    "name": "Adobe account",
+    "enabled": true,
+    "imported_at": 0,
+    "endpoint": {
+      "url": "https://adobeid-na1.services.adobe.com/ims/check/v6/token?jslVersion=v2-v0.48.0-1-g1e322cb",
+      "method": "POST",
+      "form": {
+        "client_id": "projectx_webapp",
+        "guest_allowed": "true",
+        "scope": "AdobeID,firefly_api,openid"
+      },
+      "headers": {
+        "Cookie": "<sensitive>",
+        "Origin": "https://new.express.adobe.com",
+        "Referer": "https://new.express.adobe.com/"
+      }
+    }
+  }
+]

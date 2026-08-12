@@ -1,0 +1,37 @@
+name: adobe2api-go
+services:
+  adobe2api-go:
+    image: adobe2api-go:latest
+    build:
+      context: .
+      args:
+        VERSION: ${ADOBE2API_VERSION:-0.1.0}
+        BUILD_SHA: ${ADOBE2API_BUILD_SHA:-dev}
+    container_name: adobe2api-go
+    ports:
+      - "127.0.0.1:6001:6001"
+    environment:
+      TZ: Asia/Shanghai
+      PORT: "6001"
+      ADOBE_PUBLIC_BASE_URL: ${ADOBE_PUBLIC_BASE_URL:-}
+      ADOBE_API_KEY: ${ADOBE_API_KEY:-projectx_webapp}
+      ADOBE2API_OPS_KEY: ${ADOBE2API_OPS_KEY:-}
+      ADOBE2API_PROXY: ${ADOBE2API_PROXY:-http://host.docker.internal:7890}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:6001/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: ${ADOBE2API_MEMORY_LIMIT:-1G}

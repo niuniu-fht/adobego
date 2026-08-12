@@ -1,0 +1,10 @@
+/adobe2api-go.exe
+/adobe2api-go
+/coverage.out
+/dist/
+/.toolcache/
+/config/config.json
+/config/tokens.json
+/config/refresh_profiles.json
+/data/*
+!/data/.gitkeep

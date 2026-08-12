@@ -1,0 +1,14 @@
+[
+  {
+    "name": "session",
+    "value": "fixture-session",
+    "domain": ".example.invalid",
+    "path": "/"
+  },
+  {
+    "name": "locale",
+    "value": "zh_CN",
+    "domain": ".example.invalid",
+    "path": "/"
+  }
+]

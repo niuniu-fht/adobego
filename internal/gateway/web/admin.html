@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Adobe2API Console</title>
+  <link href="/assets/tabler.min.css" rel="stylesheet">
+  <link href="/assets/tabler-icons.min.css" rel="stylesheet">
+  <link href="/admin.css" rel="stylesheet">
+</head>
+<body>
+<div class="app-shell">
+  <aside id="sidebar" class="app-sidebar">
+    <div class="brand-row">
+      <span class="brand-mark">A2</span>
+      <span class="brand-copy"><strong>Adobe2API</strong><small>IMAGE GATEWAY</small></span>
+      <button id="sidebarClose" class="icon-btn sidebar-close" title="关闭导航"><i class="ti ti-x"></i></button>
+    </div>
+    <div class="workspace-label">工作台</div>
+    <nav class="side-nav" aria-label="主导航">
+      <button class="side-link active" data-view="overview"><i class="ti ti-layout-dashboard"></i><span>运行总览</span></button>
+      <button class="side-link" data-view="tokens"><i class="ti ti-key"></i><span>Token 管理</span><b id="navTokenCount">0</b></button>
+      <button class="side-link" data-view="profiles"><i class="ti ti-cookie"></i><span>Cookie 管理</span><b id="navProfileCount">0</b></button>
+      <button class="side-link" data-view="queue"><i class="ti ti-stack-2"></i><span>图片任务</span><b id="navQueueCount">0</b></button>
+      <button class="side-link" data-view="logs"><i class="ti ti-activity-heartbeat"></i><span>请求日志</span></button>
+      <button class="side-link" data-view="config"><i class="ti ti-settings"></i><span>系统设置</span></button>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="service-panel">
+        <div class="service-title"><span id="serviceDot" class="status-dot"></span><strong id="serviceLabel">状态检测中</strong></div>
+        <div id="uptime" class="service-meta">--</div>
+      </div>
+      <button id="logoutBtn" class="side-link muted"><i class="ti ti-logout"></i><span>退出登录</span></button>
+    </div>
+  </aside>
+  <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+  <main class="app-main">
+    <header class="app-header">
+      <button id="sidebarOpen" class="icon-btn mobile-menu" title="打开导航"><i class="ti ti-menu-2"></i></button>
+      <div class="header-copy">
+        <div id="pageEyebrow" class="page-eyebrow">OPERATIONS</div>
+        <h1 id="pageTitle">运行总览</h1>
+        <p id="pageSubtitle">图片网关、账户池和任务阶段的实时状态</p>
+      </div>
+      <div class="header-actions">
+        <span id="lastUpdated" class="last-updated">尚未刷新</span>
+        <button id="refreshBtn" class="icon-btn" title="刷新当前页面"><i class="ti ti-refresh"></i></button>
+      </div>
+    </header>
+
+    <div class="app-content">
+      <section id="view-overview" class="view active">
+        <div class="command-strip">
+          <div class="command-state"><span id="admissionDot" class="status-dot"></span><div><strong id="admissionText">接入状态</strong><small>内部不限并发，由外层调度</small></div></div>
+          <div class="command-actions">
+            <button id="resumeBtn" class="btn btn-sm btn-white"><i class="ti ti-player-play"></i>恢复接入</button>
+            <button id="drainBtn" class="btn btn-sm btn-ghost-light"><i class="ti ti-player-pause"></i>排空</button>
+            <button id="clearCooldownBtn" class="btn btn-sm btn-ghost-light"><i class="ti ti-snowflake-off"></i>清除冷却</button>
+            <button id="pruneBtn" class="btn btn-sm btn-ghost-light"><i class="ti ti-trash"></i>清理存储</button>
+          </div>
+        </div>
+        <div id="overviewStats" class="metric-row"></div>
+        <div class="overview-grid">
+          <section class="panel stage-panel">
+            <div class="panel-head"><div><h2>运行阶段</h2><p>每个 Output 当前所在阶段</p></div><strong id="queueTotal" class="panel-number">0</strong></div>
+            <div id="stageQueues" class="stage-list"></div>
+          </section>
+          <section class="panel token-health-panel">
+            <div class="panel-head"><div><h2>Token 健康</h2><p>占用、冷却和额度状态</p></div><button class="text-btn" data-goto="tokens">查看全部 <i class="ti ti-chevron-right"></i></button></div>
+            <div id="tokenHealth" class="health-list"></div>
+          </section>
+        </div>
+        <section class="panel mt-3">
+          <div class="panel-head"><div><h2>最近请求</h2><p>只显示业务请求</p></div><button class="text-btn" data-goto="logs">打开日志 <i class="ti ti-chevron-right"></i></button></div>
+          <div class="table-responsive"><table class="data-table"><thead><tr><th>时间</th><th>接口</th><th>状态</th><th>耗时</th><th>模型</th><th>提示词 / 错误</th></tr></thead><tbody id="recentLogs"></tbody></table></div>
+        </section>
+      </section>
+
+      <section id="view-tokens" class="view">
+        <div class="page-toolbar">
+          <div id="tokenSummary" class="toolbar-summary">正在读取 Token...</div>
+          <div class="toolbar-actions">
+            <button id="addTokenBtn" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#tokenModal"><i class="ti ti-plus"></i>添加 Token</button>
+            <button id="addCookieFromTokensBtn" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#cookieModal"><i class="ti ti-cookie-plus"></i>添加 Cookie</button>
+            <button id="exportTokensBtn" class="btn btn-sm"><i class="ti ti-download"></i>导出 Token</button>
+            <button id="exportCookiesFromTokensBtn" class="btn btn-sm"><i class="ti ti-cookie"></i>导出 Cookie</button>
+            <button id="refreshCreditsBtn" class="btn btn-sm"><i class="ti ti-coins"></i>刷新积分</button>
+            <button id="tokensRefreshBtn" class="icon-btn" title="刷新 Token"><i class="ti ti-refresh"></i></button>
+          </div>
+        </div>
+        <div id="tokenSelectionBar" class="selection-bar"><strong id="tokenSelectedCount">已选择 0 项</strong><span>可批量导出、刷新积分或删除</span><button id="deleteTokensBtn" class="btn btn-danger btn-sm ms-auto"><i class="ti ti-trash"></i>批量删除</button></div>
+        <section class="panel table-panel">
+          <div class="table-responsive"><table class="data-table"><thead><tr><th class="check-col"><input id="tokenSelectAll" class="form-check-input" type="checkbox"></th><th>账号</th><th>Token</th><th>状态</th><th>积分</th><th>任务</th><th>自动刷新</th><th>有效期 / 失败</th><th class="text-end">操作</th></tr></thead><tbody id="tokenRows"></tbody></table></div>
+          <div class="pagination-bar"><span id="tokenPageInfo">第 1 / 1 页</span><div><button id="tokenPrev" class="btn btn-sm">上一页</button><button id="tokenNext" class="btn btn-sm">下一页</button></div></div>
+        </section>
+      </section>
+
+      <section id="view-profiles" class="view">
+        <div class="page-toolbar">
+          <div id="profileSummary" class="toolbar-summary">正在读取 Cookie 档案...</div>
+          <div class="toolbar-actions">
+            <button id="importCookieBtn" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#cookieModal"><i class="ti ti-cookie-plus"></i>添加 / 导入 Cookie</button>
+            <button id="refreshProfileCreditsBtn" class="btn btn-sm"><i class="ti ti-refresh"></i>刷新 Token / 积分</button>
+            <button id="exportCookiesBtn" class="btn btn-sm"><i class="ti ti-download"></i>导出 Cookie</button>
+            <button id="profilesRefreshBtn" class="icon-btn" title="刷新 Cookie 档案"><i class="ti ti-refresh"></i></button>
+          </div>
+        </div>
+        <div id="profileSelectionBar" class="selection-bar"><strong id="profileSelectedCount">已选择 0 项</strong><span>可批量刷新 Token / 积分、启用、停用或删除</span><div class="ms-auto btn-list"><button id="refreshSelectedProfileCreditsBtn" class="btn btn-sm"><i class="ti ti-refresh"></i>刷新 Token / 积分</button><button id="enableProfilesBtn" class="btn btn-success btn-sm">启用</button><button id="disableProfilesBtn" class="btn btn-warning btn-sm">停用</button><button id="deleteProfilesBtn" class="btn btn-danger btn-sm">删除</button></div></div>
+        <section class="panel table-panel"><div class="table-responsive"><table class="data-table"><thead><tr><th class="check-col"><input id="profileSelectAll" class="form-check-input" type="checkbox"></th><th>档案</th><th>状态</th><th>积分</th><th>最近成功</th><th>下次重试</th><th>连续失败</th><th>最近错误</th><th class="text-end">操作</th></tr></thead><tbody id="profileRows"></tbody></table></div></section>
+      </section>
+
+      <section id="view-queue" class="view">
+        <div id="queueStats" class="metric-row"></div>
+        <section class="panel table-panel">
+          <div class="panel-head"><div><h2>Output 明细</h2><p>提交、上传、轮询与下载的实时状态</p></div><button id="queueRefreshBtn" class="icon-btn"><i class="ti ti-refresh"></i></button></div>
+          <div class="table-responsive"><table class="data-table"><thead><tr><th>请求 / Output</th><th>阶段</th><th>进度</th><th>Token</th><th>Adobe Job</th><th>等待 / 错误</th><th class="text-end">操作</th></tr></thead><tbody id="queueRows"></tbody></table></div>
+        </section>
+      </section>
+
+      <section id="view-logs" class="view">
+        <div id="logStats" class="metric-row"></div>
+        <section class="panel image-windows-panel"><div class="panel-head"><div><h2>图片生成质量</h2><p>按时间窗口统计成功、失败与内容拒绝</p></div><select id="logRange" class="form-select form-select-sm compact-select"><option value="today">今日</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select></div><div id="imageWindows" class="window-stats"></div></section>
+        <section class="panel table-panel mt-3">
+          <div class="log-toolbar">
+            <div class="input-icon search-box"><span class="input-icon-addon"><i class="ti ti-search"></i></span><input id="logSearch" class="form-control form-control-sm" type="search" placeholder="搜索完整提示词"></div>
+            <button id="logSearchClear" class="icon-btn" title="清空搜索"><i class="ti ti-x"></i></button>
+            <div class="segmented"><button id="logsAll" class="active">全部</button><button id="logsErrors">仅错误</button></div>
+            <button id="logFilterBtn" class="btn btn-primary btn-sm">查询</button>
+            <button id="clearLogsBtn" class="btn btn-outline-danger btn-sm ms-auto"><i class="ti ti-trash"></i>清空日志</button>
+          </div>
+          <div class="table-responsive"><table class="data-table"><thead><tr><th>时间</th><th>请求</th><th>状态</th><th>耗时</th><th>模型 / 参数</th><th>提示词 / 错误</th><th>Token</th><th class="text-end">操作</th></tr></thead><tbody id="logRows"></tbody></table></div>
+          <div class="pagination-bar"><span id="logPageInfo">第 1 页</span><div><button id="logPrev" class="btn btn-sm">上一页</button><button id="logNext" class="btn btn-sm">下一页</button></div></div>
+        </section>
+      </section>
+
+      <section id="view-config" class="view">
+        <div class="settings-layout">
+          <nav class="settings-nav">
+            <button class="settings-link active" data-config-group="access"><i class="ti ti-shield-lock"></i><span><strong>接入与安全</strong><small>监听、鉴权与 Adobe 地址</small></span></button>
+            <button class="settings-link" data-config-group="network"><i class="ti ti-world"></i><span><strong>代理与交付</strong><small>7890 代理、图片交付和轮询</small></span></button>
+            <button class="settings-link" data-config-group="retry"><i class="ti ti-repeat"></i><span><strong>重试与容错</strong><small>429、网络和 Token 轮换</small></span></button>
+            <button class="settings-link" data-config-group="storage"><i class="ti ti-database"></i><span><strong>存储与日志</strong><small>生成文件、内存和日志保留</small></span></button>
+          </nav>
+          <form id="configForm" class="panel settings-panel">
+            <div class="panel-head settings-head"><div><h2 id="configGroupTitle">接入与安全</h2><p id="configGroupDescription">服务监听、管理员和上游地址</p></div><span id="configState" class="save-state">配置读取中</span></div>
+            <div id="configFields" class="form-grid"></div>
+            <div class="settings-footer"><button id="proxyTestBtn" type="button" class="btn"><i class="ti ti-plug-connected"></i>测试代理</button><button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy"></i>保存配置</button></div>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="modal modal-blur fade" id="tokenModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><form id="tokenForm" class="modal-content"><div class="modal-header"><div><h5 class="modal-title">添加 Adobe Token</h5><div class="modal-subtitle">支持粘贴、TXT 和 JSON 文件</div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><label class="form-label">Access Token，每行一个</label><textarea id="tokenInput" class="form-control font-monospace" rows="9" placeholder="eyJ...&#10;eyJ..."></textarea><label class="file-drop mt-3"><i class="ti ti-file-upload"></i><span><strong>选择 Token 文件</strong><small>支持多个 .txt / .json 文件</small></span><input id="tokenFile" type="file" accept=".txt,.json,text/plain,application/json" multiple></label><div id="tokenFileInfo" class="file-info"></div></div><div class="modal-footer"><button type="button" class="btn" data-bs-dismiss="modal">取消</button><button type="submit" class="btn btn-primary">确认添加</button></div></form></div></div>
+
+<div class="modal modal-blur fade" id="cookieModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-centered"><form id="cookieForm" class="modal-content"><div class="modal-header"><div><h5 class="modal-title">添加 / 导入 Cookie</h5><div class="modal-subtitle">手动粘贴 Cookie，或从 TXT、浏览器 JSON、原版导出 JSON 批量导入</div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><div class="row g-3"><div class="col-md-5"><label class="form-label">档案名称</label><input id="cookieName" class="form-control" placeholder="单个 Cookie 可填写，留空自动命名"></div><div class="col-md-7"><label class="form-label">从文件导入</label><label class="file-drop compact"><i class="ti ti-file-upload"></i><span>选择 .txt / .json，可多选</span><input id="cookieFile" type="file" accept=".txt,.json,text/plain,application/json" multiple></label></div></div><label class="form-label mt-3">粘贴 Cookie / JSON</label><textarea id="cookieInput" class="form-control font-monospace" rows="12" required placeholder="直接粘贴：k1=v1; k2=v2&#10;&#10;也支持浏览器 Cookie JSON、原版导出 JSON 和批量数组"></textarea><div id="cookieParseInfo" class="parse-info"><i class="ti ti-info-circle"></i><span>Cookie 添加后会立即尝试刷新 Token；刷新失败仍会保留档案。</span></div></div><div class="modal-footer"><button type="button" class="btn" data-bs-dismiss="modal">取消</button><button type="submit" class="btn btn-primary"><i class="ti ti-cookie-plus"></i>添加 Cookie</button></div></form></div></div>
+
+<div class="modal modal-blur fade" id="exportModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><div><h5 id="exportTitle" class="modal-title">导出数据</h5><div id="exportMeta" class="modal-subtitle"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><pre id="exportContent" class="code-preview"></pre></div><div class="modal-footer"><button id="copyExportBtn" class="btn"><i class="ti ti-copy"></i>复制 JSON</button><button id="downloadExportBtn" class="btn btn-primary"><i class="ti ti-download"></i>下载文件</button></div></div></div></div>
+
+<div class="modal modal-blur fade" id="detailModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><div><h5 id="detailTitle" class="modal-title">请求详情</h5><div id="detailMeta" class="modal-subtitle"></div></div><div class="detail-tools"><button id="detailCollapse" class="icon-btn" title="全部折叠"><i class="ti ti-fold"></i></button><button id="detailExpand" class="icon-btn" title="全部展开"><i class="ti ti-unfold"></i></button><button id="detailZoomOut" class="icon-btn" title="缩小文字"><i class="ti ti-zoom-out"></i></button><button id="detailZoomIn" class="icon-btn" title="放大文字"><i class="ti ti-zoom-in"></i></button><button id="copyDetailBtn" class="icon-btn" title="复制详情"><i class="ti ti-copy"></i></button><button type="button" class="btn-close ms-2" data-bs-dismiss="modal"></button></div></div><div class="modal-body"><div id="detailPreview" class="detail-preview"></div><div id="detailSummary" class="detail-summary"></div><div id="detailContent" class="code-preview detail-code"></div></div></div></div></div>
+
+<div class="modal modal-blur fade" id="previewModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-centered"><div class="modal-content preview-shell"><button type="button" class="btn-close preview-close" data-bs-dismiss="modal"></button><div id="previewContent" class="preview-content"></div><div class="preview-footer"><a id="previewOpen" class="btn btn-outline-light" target="_blank" rel="noopener"><i class="ti ti-external-link"></i>打开原图</a><a id="previewDownload" class="btn btn-primary" download><i class="ti ti-download"></i>下载原图</a></div></div></div></div>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="toast" class="toast border-0"><div class="d-flex"><div id="toastBody" class="toast-body"></div><button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast"></button></div></div></div>
+<script src="/assets/tabler.min.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>

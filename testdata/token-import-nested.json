@@ -1,0 +1,9 @@
+{
+  "data": {
+    "items": [
+      {"token": "fixture-token-new-export"},
+      {"accessToken": "fixture-token-access-token"},
+      {"authorization": "Bearer fixture-token-authorization"}
+    ]
+  }
+}
