@@ -99,7 +99,19 @@ func NewClient(cfg func() appconfig.Config, registry *metrics.Registry) (*Client
 			raw.Close()
 			return nil, err
 		}
-		conn := utls.UClient(raw, &utls.Config{ServerName: host, MinVersion: tls.VersionTLS12}, utls.HelloChrome_Auto)
+		// net/http owns this connection as HTTP/1.1. Advertising h2 here would
+		// make Adobe send HTTP/2 frames that net/http then parses as an HTTP/1.x
+		// response, producing malformed-response errors and submit EOFs.
+		conn := utls.UClient(raw, sensitiveTLSConfig(host), utls.HelloCustom)
+		spec, specErr := chromeHTTP1Spec()
+		if specErr != nil {
+			raw.Close()
+			return nil, specErr
+		}
+		if specErr = conn.ApplyPreset(spec); specErr != nil {
+			raw.Close()
+			return nil, specErr
+		}
 		if err = conn.HandshakeContext(ctx); err != nil {
 			raw.Close()
 			return nil, err
@@ -107,6 +119,32 @@ func NewClient(cfg func() appconfig.Config, registry *metrics.Registry) (*Client
 		return conn, nil
 	}
 	return &Client{cfg: cfg, metrics: registry, sensitive: &http.Client{Transport: utlsTransport}, standard: &http.Client{Transport: standardTransport}}, nil
+}
+
+func sensitiveTLSConfig(host string) *utls.Config {
+	return &utls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}
+}
+
+func chromeHTTP1Spec() (*utls.ClientHelloSpec, error) {
+	spec, err := utls.UTLSIdToSpec(utls.HelloChrome_Auto)
+	if err != nil {
+		return nil, err
+	}
+	extensions := make([]utls.TLSExtension, 0, len(spec.Extensions))
+	for _, extension := range spec.Extensions {
+		switch typed := extension.(type) {
+		case *utls.ALPNExtension:
+			typed.AlpnProtocols = []string{"http/1.1"}
+			extensions = append(extensions, typed)
+		case *utls.ApplicationSettingsExtension:
+			// Chrome advertises ALPS for h2; omit it when forcing HTTP/1.1.
+			continue
+		default:
+			extensions = append(extensions, extension)
+		}
+	}
+	spec.Extensions = extensions
+	return &spec, nil
 }
 
 func browserHeaders(req *http.Request, token, apiKey string) {
@@ -197,16 +235,31 @@ func (c *Client) Submit(ctx context.Context, token string, opt GenerateOptions) 
 	if err != nil {
 		return Submission{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.AdobeSubmitURL, bytes.NewReader(body))
-	if err != nil {
-		return Submission{}, err
+	sessionID := fmt.Sprintf("ff_%x_%d", time.Now().UnixNano(), c.nonce.Add(1))
+	attempts := cfg.SubmitNetworkAttempts
+	if attempts < 1 {
+		attempts = 1
 	}
-	browserHeaders(req, token, cfg.AdobeAPIKey)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-arp-session-id", fmt.Sprintf("ff_%x_%d", time.Now().UnixNano(), c.nonce.Add(1)))
-	resp, err := c.do(req, true)
+	var resp *http.Response
+	for attempt := 1; attempt <= attempts; attempt++ {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, cfg.AdobeSubmitURL, bytes.NewReader(body))
+		if reqErr != nil {
+			return Submission{}, reqErr
+		}
+		browserHeaders(req, token, cfg.AdobeAPIKey)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-arp-session-id", sessionID)
+		resp, err = c.do(req, true)
+		if err == nil {
+			break
+		}
+		if attempt < attempts {
+			c.sensitive.CloseIdleConnections()
+			c.metrics.Retry()
+		}
+	}
 	if err != nil {
-		return Submission{}, &Error{Kind: KindAmbiguous, Message: "Adobe submit result is unknown; request was not replayed: " + err.Error()}
+		return Submission{}, &Error{Kind: KindTemporary, Message: fmt.Sprintf("Adobe submit transport failed after %d attempt(s): %v", attempts, err)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {

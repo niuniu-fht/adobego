@@ -151,7 +151,7 @@ func (s *Server) geminiGenerateImpl(w http.ResponseWriter, r *http.Request, stre
 		return
 	}
 	req := imageRequest{Model: model, Prompt: prompt, N: 1, Size: size, AspectRatio: ratio, ResponseFormat: "b64_json"}
-	annotateGeneration(r, req, "models.generateContent")
+	s.annotateGeneration(r, req, "models.generateContent")
 	release, err := s.reserveResponseMemory(req)
 	if err != nil {
 		writeGenerationError(w, err)

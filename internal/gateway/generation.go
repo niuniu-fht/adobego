@@ -151,7 +151,7 @@ func (s *Server) imagesGenerations(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, s.cfg.Get().MaxRequestBodyMB<<20, &req) {
 		return
 	}
-	annotateGeneration(r, req, "images.generations")
+	s.annotateGeneration(r, req, "images.generations")
 	release, err := s.reserveResponseMemory(req)
 	if err != nil {
 		writeGenerationError(w, err)
@@ -305,13 +305,17 @@ func (s *Server) imagesEdits(w http.ResponseWriter, r *http.Request) {
 			req.ResponseFormat = value
 		case "output_format":
 			req.OutputFormat = value
+		case "aspect_ratio":
+			req.AspectRatio = value
+		case "output_resolution":
+			req.OutputResolution = value
 		}
 	}
 	if len(sources) == 0 {
 		writeGenerationError(w, &requestError{400, "image is required", "invalid_request_error", "image"})
 		return
 	}
-	annotateGeneration(r, req, "images.edits")
+	s.annotateGeneration(r, req, "images.edits")
 	release, err := s.reserveResponseMemory(req)
 	if err != nil {
 		writeGenerationError(w, err)
@@ -362,7 +366,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	req := imageRequest{Prompt: extractChatPrompt(data)}
 	req.Model, _ = data["model"].(string)
 	req.Size, _ = data["size"].(string)
-	annotateGeneration(r, req, "chat.completions")
+	s.annotateGeneration(r, req, "chat.completions")
 	results, err := s.generate(r.Context(), r, req, nil)
 	if err != nil {
 		writeGenerationError(w, err)
@@ -391,8 +395,37 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 }
-func annotateGeneration(r *http.Request, req imageRequest, requestType string) {
+func (s *Server) annotateGeneration(r *http.Request, req imageRequest, requestType string) {
 	if meta := logContext(r); meta != nil {
+		model := ResolveModel(req.Model, req.Size, req.Quality)
+		if model.ID != "" && model.ID != "unsupported-video" {
+			if req.AspectRatio != "" {
+				model.Ratio = nearestRatio(req.AspectRatio)
+			}
+			if req.OutputResolution != "" {
+				model.Resolution = strings.ToUpper(req.OutputResolution)
+			}
+			if strings.TrimSpace(req.Quality) == "" {
+				cfg := s.cfg.Get()
+				req.Quality = cfg.GPTImageQuality
+				if configured := strings.TrimSpace(cfg.GPTImageModelQualities[model.ID]); configured != "" {
+					req.Quality = configured
+				}
+			}
+			effective := Options(model, req.Prompt, req.Size, req.Quality)
+			req.Model = model.ID
+			req.AspectRatio = effective.AspectRatio
+			req.OutputResolution = effective.Resolution
+		}
+		if req.N == 0 {
+			req.N = 1
+		}
+		if strings.TrimSpace(req.Size) == "" {
+			req.Size = "auto"
+		}
+		if strings.TrimSpace(req.ResponseFormat) == "" {
+			req.ResponseFormat = "url"
+		}
 		meta.Model = req.Model
 		meta.Prompt = req.Prompt
 		meta.RequestType = requestType

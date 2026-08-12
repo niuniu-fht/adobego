@@ -24,6 +24,7 @@ func testServer(t *testing.T, upstream string) (*Server, func()) {
 	t.Helper()
 	root := t.TempDir()
 	cfg := appconfig.Default()
+	cfg.UseProxy = false
 	cfg.APIKey = "test-key"
 	cfg.AdminSessionSecret = "secret"
 	cfg.AdobeSubmitURL = upstream + "/submit"
@@ -100,6 +101,9 @@ func TestOpenAIRemoteURL(t *testing.T) {
 	}
 	if rows[0].Model != "gpt-image-2" || rows[0].Prompt != "draw" || rows[0].PreviewURL != ts.URL+"/image.png" || rows[0].TokenID == "" {
 		t.Fatalf("generation log missing context: %+v", rows[0])
+	}
+	if !strings.Contains(rows[0].RequestParams, `"n":1`) || !strings.Contains(rows[0].RequestParams, `"size":"auto"`) || !strings.Contains(rows[0].RequestParams, `"aspect_ratio":"auto"`) || !strings.Contains(rows[0].RequestParams, `"output_resolution":"auto"`) || !strings.Contains(rows[0].RequestParams, `"response_format":"url"`) {
+		t.Fatalf("generation log has raw rather than effective params: %s", rows[0].RequestParams)
 	}
 }
 func TestOpenAIBase64Downloads(t *testing.T) {

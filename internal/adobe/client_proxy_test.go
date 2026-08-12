@@ -11,7 +11,71 @@ import (
 
 	appconfig "github.com/adobe2api/adobe2api-go/internal/config"
 	"github.com/adobe2api/adobe2api-go/internal/metrics"
+	utls "github.com/refraction-networking/utls"
 )
+
+func TestSensitiveTLSOnlyAdvertisesHTTP11(t *testing.T) {
+	cfg := sensitiveTLSConfig("firefly.adobe.io")
+	if len(cfg.NextProtos) != 1 || cfg.NextProtos[0] != "http/1.1" {
+		t.Fatalf("next protos = %v", cfg.NextProtos)
+	}
+	spec, err := chromeHTTP1Spec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, extension := range spec.Extensions {
+		switch typed := extension.(type) {
+		case *utls.ALPNExtension:
+			if len(typed.AlpnProtocols) != 1 || typed.AlpnProtocols[0] != "http/1.1" {
+				t.Fatalf("ALPN protocols = %v", typed.AlpnProtocols)
+			}
+		case *utls.ApplicationSettingsExtension:
+			t.Fatal("HTTP/1.1 fingerprint must not advertise h2 ALPS")
+		}
+	}
+}
+
+func TestSubmitRetriesTransportEOFWithSamePayload(t *testing.T) {
+	var attempts atomic.Int32
+	var firstBody string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if attempts.Add(1) == 1 {
+			firstBody = string(body)
+			hijacker := w.(http.Hijacker)
+			conn, _, _ := hijacker.Hijack()
+			_ = conn.Close()
+			return
+		}
+		if string(body) != firstBody {
+			t.Errorf("retried payload changed: first=%s second=%s", firstBody, body)
+		}
+		w.Header().Set("x-override-status-link", serverURL(r)+"/status/job-1")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer server.Close()
+	cfg := appconfig.Default()
+	cfg.UseProxy = false
+	cfg.AdobeSubmitURL = server.URL + "/submit"
+	cfg.SubmitNetworkAttempts = 3
+	client, err := NewClient(func() appconfig.Config { return cfg }, metrics.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Submit(context.Background(), "token", GenerateOptions{Prompt: "draw", AspectRatio: "auto", Resolution: "auto", ModelID: "gpt-image", ModelVersion: "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() != 2 || result.JobID != "job-1" {
+		t.Fatalf("attempts=%d result=%+v", attempts.Load(), result)
+	}
+}
+
+func serverURL(r *http.Request) string {
+	return "http://" + r.Host
+}
 
 func TestDownloadUsesConfiguredProxy(t *testing.T) {
 	var requests atomic.Int32

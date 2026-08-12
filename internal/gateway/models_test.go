@@ -15,6 +15,14 @@ func TestOpenAISizeNormalizes(t *testing.T) {
 	}
 }
 
+func TestOpenAIOmittedSizeStaysAuto(t *testing.T) {
+	m := ResolveModel("gpt-image-2", "", "")
+	o := Options(m, "draw", "", "low")
+	if o.AspectRatio != "auto" || o.Resolution != "auto" || o.RequestedSize != nil {
+		t.Fatalf("options=%+v", o)
+	}
+}
+
 func TestConfiguredQualityCanBeAppliedByModel(t *testing.T) {
 	m := ResolveModel("gpt-image-2-high", "", "")
 	if m.ID != "gpt-image-2-high" {
