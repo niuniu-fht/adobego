@@ -85,6 +85,7 @@ type Client struct {
 	metrics   *metrics.Registry
 	arpMu     sync.Mutex
 	arpPIDs   map[string]int
+	arpUsed   map[int]struct{}
 }
 
 type adobeFingerprint struct {
@@ -144,7 +145,7 @@ func NewClient(cfg func() appconfig.Config, registry *metrics.Registry) (*Client
 		}
 		return conn, nil
 	}
-	return &Client{cfg: cfg, metrics: registry, sensitive: &http.Client{Transport: utlsTransport}, standard: &http.Client{Transport: standardTransport}, arpPIDs: make(map[string]int)}, nil
+	return &Client{cfg: cfg, metrics: registry, sensitive: &http.Client{Transport: utlsTransport}, standard: &http.Client{Transport: standardTransport}, arpPIDs: make(map[string]int), arpUsed: make(map[int]struct{})}, nil
 }
 
 func sensitiveTLSConfig(host string) *utls.Config {
@@ -262,12 +263,24 @@ func (c *Client) remoteARPPID(token string) (int, error) {
 	if pid, ok := c.arpPIDs[key]; ok {
 		return pid, nil
 	}
-	pid, err := randomInt(1000, 99999)
-	if err != nil {
-		return 0, err
+	if c.arpPIDs == nil {
+		c.arpPIDs = make(map[string]int)
 	}
-	c.arpPIDs[key] = pid
-	return pid, nil
+	if c.arpUsed == nil {
+		c.arpUsed = make(map[int]struct{})
+	}
+	for {
+		pid, err := randomInt(1000, 99999)
+		if err != nil {
+			return 0, err
+		}
+		if _, used := c.arpUsed[pid]; used {
+			continue
+		}
+		c.arpPIDs[key] = pid
+		c.arpUsed[pid] = struct{}{}
+		return pid, nil
+	}
 }
 
 func (c *Client) buildRemoteARPSessionID(token string) (string, error) {
