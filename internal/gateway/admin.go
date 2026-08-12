@@ -98,15 +98,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 401, map[string]string{"detail": "Invalid username or password"})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "adobe2api_session", Value: s.sessionValue(), Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r, cfg), SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+	http.SetCookie(w, &http.Cookie{Name: "adobe2api_session", Value: s.sessionValue(), Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 86400})
 	jsonResponse(w, 200, map[string]string{"status": "ok", "username": body.Username})
 }
 
-func requestIsHTTPS(r *http.Request, cfg appconfig.Config) bool {
+func requestIsHTTPS(r *http.Request) bool {
 	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.PublicBaseURL)), "https://")
+	return false
 }
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	if !s.isAdmin(r) {

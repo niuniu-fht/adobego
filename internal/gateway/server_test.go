@@ -1,12 +1,32 @@
 package gateway
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 )
+
+func TestRequestIsHTTPSUsesActualRequestTransport(t *testing.T) {
+	plain := httptest.NewRequest(http.MethodGet, "http://example.com/login", nil)
+	if requestIsHTTPS(plain) {
+		t.Fatal("plain HTTP request must not use a Secure cookie")
+	}
+
+	proxied := httptest.NewRequest(http.MethodGet, "http://example.com/login", nil)
+	proxied.Header.Set("X-Forwarded-Proto", "https")
+	if !requestIsHTTPS(proxied) {
+		t.Fatal("HTTPS reverse proxy request must use a Secure cookie")
+	}
+
+	directTLS := httptest.NewRequest(http.MethodGet, "https://example.com/login", nil)
+	directTLS.TLS = &tls.ConnectionState{}
+	if !requestIsHTTPS(directTLS) {
+		t.Fatal("direct TLS request must use a Secure cookie")
+	}
+}
 
 func TestShouldLogRequest(t *testing.T) {
 	tests := []struct {
